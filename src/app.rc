@@ -1,0 +1,44 @@
+// Resource script for JfzPdfReader.
+#pragma code_page(65001)
+
+#include <windows.h>
+
+#define IDI_APPICON 101
+
+APPICON ICON "app.ico"
+
+// Application manifest (common controls v6 + per-monitor DPI + UTF-8 ACP).
+1 RT_MANIFEST "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "JfzPdfReader"
+            VALUE "FileDescription", "JfzPdfReader - 轻量 PDF 阅读器"
+            VALUE "FileVersion", "1.0.0.0"
+            VALUE "InternalName", "JfzPdfReader"
+            VALUE "LegalCopyright", "PDF 渲染引擎: PDFium (BSD-3-Clause)"
+            VALUE "OriginalFilename", "JfzPdfReader.exe"
+            VALUE "ProductName", "JfzPdfReader"
+            VALUE "ProductVersion", "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END
