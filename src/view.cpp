@@ -136,6 +136,42 @@ void PdfView::OnDocumentClosed() {
   NotifyState();
 }
 
+PdfView::ViewSnapshot PdfView::CaptureState() const {
+  ViewSnapshot s;
+  s.zoom = zoom_;
+  s.rotation = rotation_;
+  s.continuous = continuous_;
+  s.page = HasDocument() ? CurrentPage() : currentPage_;
+  s.scrollX = scrollX_;
+  s.scrollY = scrollY_;
+  return s;
+}
+
+void PdfView::ApplyState(const ViewSnapshot& state) {
+  if (!HasDocument()) return;
+  zoom_ = ClampDouble(state.zoom, 0.10, 8.0);
+  rotation_ = ((state.rotation % 360) + 360) % 360;
+  continuous_ = state.continuous;
+  currentPage_ = ClampInt(state.page, 0, std::max(0, PageCount() - 1));
+  scrollX_ = state.scrollX;
+  scrollY_ = state.scrollY;
+  selPage_ = -1;
+  selAnchor_ = selCaret_ = -1;
+  layoutDirty_ = true;
+  ComputeLayout();
+  UpdateScrollBars();
+  lastZoomTick_ = GetTickCount();
+  SetTimer(hwnd_, kZoomTimer, 180, nullptr);
+  Invalidate();
+}
+
+void PdfView::SetRecentFiles(const std::vector<std::wstring>& files) {
+  recentFiles_ = files;
+  recentRects_.clear();
+  hoverRecent_ = -1;
+  if (!HasDocument()) Invalidate();
+}
+
 void PdfView::OnDpiChanged() {
   if (fontBig_) {
     DeleteObject(fontBig_);
@@ -722,6 +758,32 @@ void PdfView::PaintWelcome(HDC dc, const RECT& client) {
               btn.bottom + ui::D(14) + ui::D(24)};
   ui::Text(tmp, hintRc, L"也可以把 PDF 文件拖到这里，或按 Ctrl+O", ui::kTextFaint,
            ui::g.fontSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+  // Recent files (the menu bar is gone, so the welcome page hosts the list).
+  recentRects_.clear();
+  if (!recentFiles_.empty()) {
+    int availW = (int)client.right - ui::D(80);
+    int rowW = std::min<int>(ui::D(460), std::max<int>(ui::D(200), availW));
+    int rowH = ui::D(26);
+    int y = hintRc.bottom + ui::D(16);
+    RECT label{cx - rowW / 2, y, cx + rowW / 2, y + ui::D(22)};
+    ui::Text(tmp, label, L"最近打开", ui::kTextFaint, ui::g.fontSmall,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    y += ui::D(24);
+    int maxRows = std::max<int>(0, ((int)client.bottom - ui::D(12) - y) / rowH);
+    int count = std::min<int>({static_cast<int>(recentFiles_.size()), 5, maxRows});
+    for (int i = 0; i < count; ++i) {
+      RECT row{cx - rowW / 2, y, cx + rowW / 2, y + rowH};
+      if (i == hoverRecent_) ui::RoundRect(tmp, row, ui::D(4), ui::kHover, CLR_INVALID);
+      RECT tr = row;
+      tr.left += ui::D(10);
+      tr.right -= ui::D(10);
+      ui::Text(tmp, tr, recentFiles_[i], ui::kTextDim, ui::g.fontSmall,
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+      recentRects_.push_back(row);
+      y += rowH;
+    }
+  }
 }
 
 RECT PdfView::WelcomeButtonRect() const {
@@ -784,7 +846,16 @@ void PdfView::OnMouseDown(UINT msg, int x, int y) {
   POINT pt{x, y};
   if (!HasDocument()) {
     RECT btn = WelcomeButtonRect();
-    if (PtInRect(&btn, pt) && onOpenRequest) onOpenRequest();
+    if (PtInRect(&btn, pt) && onOpenRequest) {
+      onOpenRequest();
+      return;
+    }
+    for (size_t i = 0; i < recentRects_.size(); ++i) {
+      if (PtInRect(&recentRects_[i], pt)) {
+        if (onOpenRecent) onOpenRecent((int)i);
+        return;
+      }
+    }
     return;
   }
 
@@ -1308,12 +1379,20 @@ LRESULT PdfView::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_MOUSEMOVE: {
       bool leftDown = (wp & MK_LBUTTON) != 0;
-      if (!welcomeHover_ && !HasDocument()) {
+      if (!HasDocument()) {
         POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         RECT btn = WelcomeButtonRect();
-        bool hover = PtInRect(&btn, pt) != 0;
-        if (hover != welcomeHover_) {
-          welcomeHover_ = hover;
+        bool btnHover = PtInRect(&btn, pt) != 0;
+        int recent = -1;
+        for (size_t i = 0; i < recentRects_.size(); ++i) {
+          if (PtInRect(&recentRects_[i], pt)) {
+            recent = (int)i;
+            break;
+          }
+        }
+        if (btnHover != welcomeHover_ || recent != hoverRecent_) {
+          welcomeHover_ = btnHover;
+          hoverRecent_ = recent;
           Invalidate();
         }
       }
@@ -1324,6 +1403,7 @@ LRESULT PdfView::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSELEAVE:
       welcomeHover_ = false;
+      hoverRecent_ = -1;
       hoverPage_ = -1;
       hoverLink_ = -1;
       Invalidate();

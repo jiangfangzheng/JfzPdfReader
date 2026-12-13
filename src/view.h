@@ -68,6 +68,22 @@ class PdfView {
   bool ScaleMilliMatches(int scaleMilli) const;
   void FocusView();
 
+  // ---- per-tab state ---------------------------------------------------
+  struct ViewSnapshot {
+    double zoom = 1.0;
+    int rotation = 0;
+    bool continuous = true;
+    int page = 0;
+    int scrollX = 0;
+    int scrollY = 0;
+  };
+  ViewSnapshot CaptureState() const;
+  void ApplyState(const ViewSnapshot& state);
+
+  // Recent files shown on the welcome screen (no menu bar any more).
+  void SetRecentFiles(const std::vector<std::wstring>& files);
+  std::function<void(int)> onOpenRecent;
+
   void OnDpiChanged();
 
   // Called by the frame for wheel/scrollbar updates from other controls.
@@ -177,4 +193,7 @@ class PdfView {
   ui::Buffer buffer_;
   HFONT fontBig_ = nullptr;
   bool welcomeHover_ = false;
+  std::vector<std::wstring> recentFiles_;
+  std::vector<RECT> recentRects_;
+  int hoverRecent_ = -1;
 };

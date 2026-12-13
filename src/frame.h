@@ -1,4 +1,4 @@
-// Main application window: toolbar, find bar, status bar, commands.
+// Main application window: toolbar, tab bar, find bar, status bar, commands.
 #pragma once
 
 #include "common.h"
@@ -36,28 +36,53 @@ class Frame {
     bool checked = false;
   };
 
+  // One open PDF: its own document, renderer (so switching tabs keeps page
+  // bitmaps cached), title, and the view snapshot to restore on activation.
+  struct Tab {
+    std::unique_ptr<PdfDocument> doc;
+    std::unique_ptr<PageRenderer> renderer;
+    std::wstring path;
+    PdfView::ViewSnapshot view;
+    bool hasView = false;
+  };
+
   static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
   LRESULT HandleMessage(UINT msg, WPARAM wp, LPARAM lp);
 
-  void BuildMenu();
-  void RebuildRecentMenu();
+  void BuildAccelerators();
 
   void Layout();
   void BuildToolbarButtons(HDC dc);
   void PaintChrome();
   void PaintToolbar(HDC dc);
+  void PaintTabBar(HDC dc);
   void PaintFindBar(HDC dc);
   void PaintStatusBar(HDC dc);
 
   void Execute(int id);
   void ShowZoomMenu();
   void OpenUri(const std::wstring& uri);
-  void ResetDocumentState();
   void OpenDocument(const std::wstring& path);
-  void CloseDocument();
+
+  // ---- tabs ----
+  Tab* ActiveTab();
+  const Tab* ActiveTab() const;
+  bool HasDoc() const;
+  PdfDocument* Doc();
+  PageRenderer* Renderer();
+  std::wstring ActivePath() const;
+  void ActivateTab(int index);
+  void CloseTab(int index, bool confirm);
+  void SaveTabViewState();
+  void ComputeTabRects();
+  int TabIndexAt(POINT pt) const;
+  void EnsureActiveTabVisible();
+  void InvalidateTabBar();
+  void UpdateTabBar();
+  void RefreshRecentList();
+
   void SaveAs();
   void PrintDocument();
-  void ShowPropertiesDialog();
   void ShowFindBar(bool show);
   void UpdateFindStatus();
   void SetSidebarVisible(bool visible);
@@ -91,16 +116,17 @@ class Frame {
   HWND pageEdit_ = nullptr;
   HWND findEdit_ = nullptr;
 
-  PdfDocument doc_;
-  PageRenderer renderer_;
+  std::vector<std::unique_ptr<Tab>> tabs_;
+  int activeTab_ = -1;
+
   PdfView viewObj_;
   Sidebar sidebarObj_;
 
-  std::wstring path_;
   std::wstring findQuery_;
   std::wstring initialPassword_;
   std::wstring dumpFile_;
   std::wstring saveCopyFile_;
+  std::vector<std::wstring> recentFiles_;
   bool sidebarVisible_ = true;
   int sidebarWidth_ = 0;
   bool findVisible_ = false;
@@ -108,7 +134,6 @@ class Frame {
   LONG_PTR savedStyle_ = 0;
   WINDOWPLACEMENT savedPlacement_{};
 
-  HMENU recentMenu_ = nullptr;
   HACCEL accel_ = nullptr;
 
   std::vector<TbButton> buttons_;
@@ -124,8 +149,16 @@ class Frame {
   RECT findCloseRect_{};
   RECT findStatusRect_{};
   RECT toolbarRect_{};
+  RECT tabBarRect_{};
   RECT findBarRect_{};
   RECT statusRect_{};
+
+  // Tab strip layout / interaction.
+  std::vector<RECT> tabRects_;
+  std::vector<int> tabWidths_;
+  int tabScroll_ = 0;
+  int hoverTab_ = -1;
+  int pressedTab_ = -1;
 
   // Cached presentation state, used to skip needless repaints (and flicker).
   int lastStatusPage_ = -1;

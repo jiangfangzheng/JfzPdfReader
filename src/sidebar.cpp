@@ -125,23 +125,31 @@ void Sidebar::ComputeThumbLayout() {
 
   RECT content = ContentRect();
   int viewW = content.right - content.left;
-  int pad = ui::D(10);
-  int thumbW = std::max(ui::D(80), viewW - pad * 2);
-  int y = ui::D(8);
+  int pad = ui::D(12);
+  // Natural thumbnail width, but never wider than the panel (and not tiny).
+  int baseW = std::min(ui::D(184), std::max(ui::D(60), viewW - pad * 2));
+  int maxH = ui::D(520);
+  int y = ui::D(10);
   thumbs_.reserve(pageCount);
   for (int i = 0; i < pageCount; ++i) {
     PdfPageSize ps = doc_->PageSize(i);
-    double ratio = ps.h > 0 ? ps.w / ps.h : 0.7071;
-    int thumbH = (int)std::lround(thumbW * ratio);
-    thumbH = ClampInt(thumbH, ui::D(40), ui::D(600));
+    // Keep the page's real aspect ratio: thumbnail height = width * (h / w).
+    double aspect = (ps.w > 1.0 && ps.h > 1.0) ? ps.h / ps.w : 1.41421356;
+    int w = baseW;
+    int h = (int)std::lround(w * aspect);
+    if (h > maxH) {
+      h = maxH;
+      w = std::max(ui::D(24), (int)std::lround(h / aspect));
+    }
+    if (h < 2) h = 2;
+    int left = content.left + (viewW - w) / 2;
     ThumbItem item;
-    item.thumb = RECT{content.left + pad, content.top + y,
-                      content.left + pad + thumbW, content.top + y + thumbH};
+    item.thumb = RECT{left, content.top + y, left + w, content.top + y + h};
     item.rect = RECT{content.left + ui::D(4), content.top + y - ui::D(4),
                      content.right - ui::D(4),
-                     content.top + y + thumbH + ui::D(24)};
+                     content.top + y + h + ui::D(24)};
     thumbs_.push_back(item);
-    y += thumbH + ui::D(26);
+    y += h + ui::D(28);
   }
   contentHeight_ = y + ui::D(8);
 }
@@ -249,13 +257,6 @@ void Sidebar::PaintThumbs(HDC dc, const RECT& content) {
     return;
   }
   int viewH = content.bottom - content.top;
-  int scaleMilli = 0;
-  if (!thumbs_.empty()) {
-    RECT tr = thumbs_[0].thumb;
-    int thumbW = tr.right - tr.left;
-    PdfPageSize ps = doc_->PageSize(0);
-    if (ps.w > 1) scaleMilli = (int)std::lround(thumbW * 1000.0 / ps.w);
-  }
   int gen = renderer_ ? renderer_->Generation() : 0;
 
   for (int i = 0; i < pageCount; ++i) {
@@ -275,6 +276,13 @@ void Sidebar::PaintThumbs(HDC dc, const RECT& content) {
                     current ? ui::kAccentLight : ui::kHover, CLR_INVALID);
     }
 
+    // Each page may have its own size/aspect, so use its own scale.
+    int scaleMilli = 0;
+    {
+      PdfPageSize ps = doc_->PageSize(i);
+      int thumbW = thumb.right - thumb.left;
+      if (ps.w > 1.0) scaleMilli = (int)std::lround(thumbW * 1000.0 / ps.w);
+    }
     RenderKey key;
     key.page = i;
     key.rotation = 0;
@@ -372,11 +380,6 @@ void Sidebar::RequestThumbs() {
   if (!renderer_ || !doc_ || !doc_->IsOpen() || thumbs_.empty()) return;
   RECT content = ContentRect();
   int viewH = content.bottom - content.top;
-  RECT tr = thumbs_[0].thumb;
-  int thumbW = tr.right - tr.left;
-  PdfPageSize ps = doc_->PageSize(0);
-  if (ps.w <= 1) return;
-  int scaleMilli = (int)std::lround(thumbW * 1000.0 / ps.w);
   int gen = renderer_->Generation();
   std::vector<RenderKey> keys;
   for (int i = 0; i < (int)thumbs_.size(); ++i) {
@@ -384,10 +387,14 @@ void Sidebar::RequestThumbs() {
     OffsetRect(&item, 0, -scrollY_);
     if (item.bottom < content.top - viewH || item.top > content.bottom + viewH)
       continue;
+    RECT tr = thumbs_[i].thumb;
+    int thumbW = tr.right - tr.left;
+    PdfPageSize ps = doc_->PageSize(i);
+    if (ps.w <= 1.0 || thumbW <= 0) continue;
     RenderKey k;
     k.page = i;
     k.rotation = 0;
-    k.scaleMilli = scaleMilli;
+    k.scaleMilli = (int)std::lround(thumbW * 1000.0 / ps.w);
     k.gen = gen;
     keys.push_back(k);
   }
@@ -573,3 +580,4 @@ LRESULT Sidebar::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
   }
   return DefWindowProcW(hwnd_, msg, wp, lp);
 }
+

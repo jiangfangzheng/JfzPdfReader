@@ -44,6 +44,7 @@ enum : int {
 };
 
 constexpr int kToolbarHeightDip = 46;
+constexpr int kTabBarHeightDip = 34;
 constexpr int kStatusHeightDip = 26;
 constexpr int kFindHeightDip = 42;
 constexpr int kSidebarWidthDip = 236;
@@ -108,54 +109,7 @@ LRESULT CALLBACK Frame::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 // ---------------------------------------------------------------- creation
-void Frame::BuildMenu() {
-  HMENU bar = CreateMenu();
-
-  HMENU file = CreatePopupMenu();
-  AppendMenuW(file, MF_STRING, ID_OPEN, L"打开(&O)...\tCtrl+O");
-  AppendMenuW(file, MF_STRING, ID_SAVEAS, L"另存为(&A)...\tCtrl+S");
-  AppendMenuW(file, MF_STRING, ID_PRINT, L"打印(&P)...\tCtrl+P");
-  AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
-  recentMenu_ = CreatePopupMenu();
-  AppendMenuW(file, MF_POPUP, (UINT_PTR)recentMenu_, L"最近打开(&R)");
-  AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(file, MF_STRING, ID_PROPERTIES, L"文档属性(&D)");
-  AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(file, MF_STRING, ID_EXIT, L"退出(&X)");
-  AppendMenuW(bar, MF_POPUP, (UINT_PTR)file, L"文件(&F)");
-
-  HMENU edit = CreatePopupMenu();
-  AppendMenuW(edit, MF_STRING, ID_COPY, L"复制(&C)\tCtrl+C");
-  AppendMenuW(edit, MF_STRING, ID_SELECTALL, L"全选(&A)\tCtrl+A");
-  AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(edit, MF_STRING, ID_FIND, L"查找(&F)...\tCtrl+F");
-  AppendMenuW(edit, MF_STRING, ID_FIND_NEXT, L"查找下一个\tF3");
-  AppendMenuW(edit, MF_STRING, ID_FIND_PREV, L"查找上一个\tShift+F3");
-  AppendMenuW(bar, MF_POPUP, (UINT_PTR)edit, L"编辑(&E)");
-
-  HMENU view = CreatePopupMenu();
-  AppendMenuW(view, MF_STRING, ID_ZOOM_IN, L"放大\t+");
-  AppendMenuW(view, MF_STRING, ID_ZOOM_OUT, L"缩小\t-");
-  AppendMenuW(view, MF_STRING, ID_ZOOM_ACTUAL, L"实际大小(100%)\tCtrl+0");
-  AppendMenuW(view, MF_STRING, ID_FIT_WIDTH, L"适合宽度\tCtrl+1");
-  AppendMenuW(view, MF_STRING, ID_FIT_PAGE, L"适合页面\tCtrl+2");
-  AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(view, MF_STRING, ID_ROTATE_CCW, L"向左旋转 90°");
-  AppendMenuW(view, MF_STRING, ID_ROTATE_CW, L"向右旋转 90°");
-  AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(view, MF_STRING, ID_TOGGLE_CONTINUOUS, L"连续滚动");
-  AppendMenuW(view, MF_STRING, ID_TOGGLE_SIDEBAR, L"显示侧栏");
-  AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(view, MF_STRING, ID_FULLSCREEN, L"全屏\tF11");
-  AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"查看(&V)");
-
-  HMENU help = CreatePopupMenu();
-  AppendMenuW(help, MF_STRING, ID_ABOUT, L"关于 JfzPdfReader(&A)");
-  AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"帮助(&H)");
-
-  SetMenu(hwnd_, bar);
-  RebuildRecentMenu();
-
+void Frame::BuildAccelerators() {
   ACCEL accels[] = {
       {FVIRTKEY | FCONTROL, 'O', ID_OPEN},
       {FVIRTKEY | FCONTROL, 'S', ID_SAVEAS},
@@ -172,21 +126,10 @@ void Frame::BuildMenu() {
   accel_ = CreateAcceleratorTableW(accels, _countof(accels));
 }
 
-void Frame::RebuildRecentMenu() {
-  if (!recentMenu_) return;
-  while (GetMenuItemCount(recentMenu_) > 0)
-    DeleteMenu(recentMenu_, 0, MF_BYPOSITION);
-  auto files = LoadRecentFiles(10);
-  if (files.empty()) {
-    AppendMenuW(recentMenu_, MF_STRING | MF_GRAYED, 0, L"（无记录）");
-    return;
-  }
-  for (size_t i = 0; i < files.size(); ++i) {
-    std::wstring label = FormatW(L"%d  %s", (int)i + 1, files[i].c_str());
-    AppendMenuW(recentMenu_, MF_STRING, ID_RECENT_BASE + (int)i, label.c_str());
-  }
+void Frame::RefreshRecentList() {
+  recentFiles_ = LoadRecentFiles(8);
+  viewObj_.SetRecentFiles(recentFiles_);
 }
-
 
 // ---------------------------------------------------------------- layout
 void Frame::BuildToolbarButtons(HDC dc) {
@@ -217,6 +160,7 @@ void Frame::BuildToolbarButtons(HDC dc) {
   add(ID_OPEN, L"打开");
   add(ID_SAVEAS, L"另存");
   add(ID_PRINT, L"打印");
+  add(ID_PROPERTIES, L"属性");
   sep();
 
   add(ID_PAGE_PREV, L"◀");
@@ -252,6 +196,8 @@ void Frame::BuildToolbarButtons(HDC dc) {
   add(ID_TOGGLE_CONTINUOUS, L"连续");
   add(ID_TOGGLE_SIDEBAR, L"侧栏");
   add(ID_FIND, L"查找");
+  sep();
+  add(ID_ABOUT, L"关于");
   toolbarWidth_ = x + ui::D(10);
 }
 
@@ -261,19 +207,21 @@ void Frame::Layout() {
   GetClientRect(hwnd_, &rc);
   int W = rc.right, H = rc.bottom;
   int tbH = ui::D(kToolbarHeightDip);
+  int tabH = tabs_.empty() ? 0 : ui::D(kTabBarHeightDip);
   int statusH = ui::D(kStatusHeightDip);
   int findH = findVisible_ ? ui::D(kFindHeightDip) : 0;
 
   HDC dc = GetDC(hwnd_);
   BuildToolbarButtons(dc);
   ReleaseDC(hwnd_, dc);
+  ComputeTabRects();
 
   if (sidebarWidth_ <= 0) sidebarWidth_ = ui::D(kSidebarWidthDip);
   sidebarWidth_ = ClampInt(sidebarWidth_, ui::D(160), std::max(ui::D(160), W / 2));
-  bool showSidebar = sidebarVisible_ && doc_.IsOpen();
+  bool showSidebar = sidebarVisible_ && HasDoc();
   int sideW = showSidebar ? sidebarWidth_ : 0;
 
-  int top = tbH + findH;
+  int top = tbH + tabH + findH;
   int contentH = std::max(ui::D(60), H - top - statusH);
 
   SetWindowPos(view_, nullptr, sideW, top, std::max(0, W - sideW), contentH,
@@ -291,10 +239,10 @@ void Frame::Layout() {
                  pageEditRect_.right - pageEditRect_.left,
                  pageEditRect_.bottom - pageEditRect_.top,
                  SWP_NOZORDER | SWP_NOACTIVATE);
-    ShowWindow(pageEdit_, doc_.IsOpen() ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(pageEdit_, HasDoc() ? SW_SHOWNA : SW_HIDE);
   }
 
-  int findTop = tbH;
+  int findTop = tbH + tabH;
   int findEditX = ui::D(60);
   findLabelRect_ = RECT{ui::D(16), findTop, ui::D(56), findTop + findH};
   findEditRect_ = RECT{findEditX, findTop + ui::D(7),
@@ -324,7 +272,9 @@ void Frame::Layout() {
 
   statusRect_ = RECT{0, H - statusH, W, H};
   toolbarRect_ = RECT{0, 0, W, tbH};
-  findBarRect_ = findVisible_ ? RECT{0, tbH, W, tbH + findH} : RECT{0, 0, 0, 0};
+  tabBarRect_ = RECT{0, tbH, W, tbH + tabH};
+  findBarRect_ = findVisible_ ? RECT{0, tbH + tabH, W, tbH + tabH + findH}
+                             : RECT{0, 0, 0, 0};
   layoutReady_ = true;
   SyncControls();
   InvalidateRect(hwnd_, nullptr, FALSE);
@@ -361,10 +311,56 @@ void Frame::PaintChrome() {
   // this keeps hover / scroll repaints local and flicker free.
   ui::Fill(mem, rc, ui::kCanvas);
   PaintToolbar(mem);
+  PaintTabBar(mem);
   if (findVisible_) PaintFindBar(mem);
   PaintStatusBar(mem);
   chromeBuffer_.EndRect(dc, ps.rcPaint);
   EndPaint(hwnd_, &ps);
+}
+
+void Frame::PaintTabBar(HDC dc) {
+  if (tabs_.empty()) return;
+  RECT rc;
+  GetClientRect(hwnd_, &rc);
+  int top = ui::D(kToolbarHeightDip);
+  int h = ui::D(kTabBarHeightDip);
+  RECT bar{0, top, rc.right, top + h};
+  ui::Fill(dc, bar, RGB(0xEE, 0xF0, 0xF4));
+  ui::HLine(dc, 0, rc.right, bar.bottom - 1, ui::kBorder);
+
+  for (size_t i = 0; i < tabRects_.size(); ++i) {
+    if (i >= tabs_.size()) break;
+    RECT r = tabRects_[i];
+    bool active = ((int)i == activeTab_);
+    bool hover = ((int)i == hoverTab_) || ((int)i == pressedTab_);
+    RECT tab = r;
+    InflateRect(&tab, -1, 0);
+    tab.bottom = bar.bottom - 1;
+
+    COLORREF fill = active ? ui::kPanel : (hover ? ui::kHover : CLR_INVALID);
+    if (fill != CLR_INVALID) {
+      ui::RoundRect(dc, tab, ui::D(5), fill, ui::kBorder);
+      // Square off the bottom corners so the active tab merges with the page.
+      RECT bottomFill{tab.left + 1, tab.bottom - ui::D(4), tab.right - 1,
+                      tab.bottom};
+      ui::Fill(dc, bottomFill, fill);
+      if (active) ui::VLine(dc, tab.left, tab.top, tab.bottom, ui::kBorder);
+    }
+    if (active) {
+      RECT accent{tab.left + ui::D(6), tab.top, tab.right - ui::D(6),
+                  tab.top + ui::D(2)};
+      ui::Fill(dc, accent, ui::kAccent);
+    }
+
+    RECT textRc = tab;
+    textRc.left += ui::D(10);
+    textRc.right -= ui::D(10);
+    std::wstring title = FileNameOf(tabs_[i]->path);
+    ui::Text(dc, textRc, title,
+             active ? ui::kText : (hover ? ui::kText : ui::kTextDim),
+             active ? ui::g.fontBold : ui::g.fontUI,
+             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+  }
 }
 
 void Frame::PaintToolbar(HDC dc) {
@@ -376,13 +372,16 @@ void Frame::PaintToolbar(HDC dc) {
   ui::HLine(dc, 0, rc.right, h - 1, ui::kBorder);
 
   for (const auto& b : buttons_) {
-    bool disabled = !doc_.IsOpen() && b.id != ID_OPEN;
+    bool disabled = !HasDoc() && b.id != ID_OPEN && b.id != ID_ABOUT;
     bool pressed = (pressedButton_ == b.id) && !disabled;
     bool hover = (hoverButton_ == b.id) && b.id != ID_ZOOM_MENU && !disabled;
     bool zoomHover = (hoverButton_ == ID_ZOOM_MENU) && b.id == ID_ZOOM_MENU &&
                      !disabled;
     COLORREF fill = CLR_INVALID;
-    if (b.toggle && b.checked && !disabled) fill = ui::kAccentLight;
+    // A checked toggle (e.g. "连续") keeps a hover-like background so the
+    // current mode is visible without moving the mouse.
+    if (b.toggle && b.checked && !disabled)
+      fill = ui::Blend(ui::kHover, ui::kAccentLight, 0.45);
     if (hover || zoomHover)
       fill = pressed ? ui::kPressed : ui::Blend(ui::kHover, ui::kAccentLight, 0.25);
     if (pressed) fill = ui::kPressed;
@@ -413,7 +412,7 @@ void Frame::PaintToolbar(HDC dc) {
   for (int x : separators_) ui::VLine(dc, x, ui::D(12), h - ui::D(12), ui::kBorder);
 
   std::wstring total =
-      doc_.IsOpen() ? FormatW(L"/ %d 页", doc_.PageCount()) : L"";
+      HasDoc() ? FormatW(L"/ %d 页", Doc()->PageCount()) : L"";
   ui::Text(dc, pageCountRect_, total, ui::kTextDim, ui::g.fontUI,
            DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
@@ -422,6 +421,7 @@ void Frame::PaintFindBar(HDC dc) {
   RECT rc;
   GetClientRect(hwnd_, &rc);
   int top = ui::D(kToolbarHeightDip);
+  if (!tabs_.empty()) top += ui::D(kTabBarHeightDip);
   int h = ui::D(kFindHeightDip);
   RECT bar{0, top, rc.right, top + h};
   ui::Fill(dc, bar, RGB(0xF2, 0xF4, 0xF7));
@@ -454,7 +454,7 @@ void Frame::PaintFindBar(HDC dc) {
 }
 
 std::wstring Frame::FindStatusText() const {
-  if (!doc_.IsOpen()) return L"";
+  if (!HasDoc()) return L"";
   if (findQuery_.empty()) return L"输入关键词，回车查找";
   if (viewObj_.Searching()) return L"搜索中…";
   if (viewObj_.MatchCount() == 0) return L"无结果";
@@ -468,10 +468,10 @@ void Frame::PaintStatusBar(HDC dc) {
   ui::Fill(dc, statusRect_, ui::kToolbar);
   ui::HLine(dc, 0, rc.right, statusRect_.top, ui::kBorder);
 
-  bool open = doc_.IsOpen();
+  bool open = HasDoc();
   std::wstring left =
       open ? FormatW(L"第 %d 页 / 共 %d 页", viewObj_.CurrentPage() + 1,
-                     doc_.PageCount())
+                     Doc()->PageCount())
            : L"未打开文档";
   RECT leftRc{ui::D(16), statusRect_.top, rc.right / 2, statusRect_.bottom};
   ui::Text(dc, leftRc, left, ui::kTextDim, ui::g.fontSmall,
@@ -489,7 +489,8 @@ void Frame::PaintStatusBar(HDC dc) {
   if (open) {
     WIN32_FILE_ATTRIBUTE_DATA fad{};
     uint64_t bytes = 0;
-    if (GetFileAttributesExW(path_.c_str(), GetFileExInfoStandard, &fad)) {
+    if (GetFileAttributesExW(ActivePath().c_str(), GetFileExInfoStandard,
+                             &fad)) {
       bytes = ((uint64_t)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
     }
     right = FormatFileSize(bytes) + L"   ·   PDFium";
@@ -504,7 +505,7 @@ void Frame::PaintStatusBar(HDC dc) {
 
 // ---------------------------------------------------------------- commands
 void Frame::Execute(int id) {
-  if (!doc_.IsOpen() && id != ID_OPEN && id != ID_EXIT && id != ID_ABOUT) {
+  if (!HasDoc() && id != ID_OPEN && id != ID_EXIT && id != ID_ABOUT) {
     return;
   }
   switch (id) {
@@ -520,7 +521,7 @@ void Frame::Execute(int id) {
       PrintDocument();
       return;
     case ID_PROPERTIES:
-      if (doc_.IsOpen()) ShowDocumentProperties(hwnd_, doc_, path_);
+      if (HasDoc()) ShowDocumentProperties(hwnd_, *Doc(), ActivePath());
       return;
     case ID_EXIT:
       PostMessageW(hwnd_, WM_CLOSE, 0, 0);
@@ -630,15 +631,200 @@ void Frame::OpenUri(const std::wstring& uri) {
   ShellExecuteW(hwnd_, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-void Frame::ResetDocumentState() {
-  // Order matters: stop the search/render threads, close the document, and
-  // only then notify the UI (so layout/title see the closed document).
-  viewObj_.SetDocument(nullptr, &renderer_);
-  renderer_.SetDocument(nullptr);
-  doc_.Close();
-  sidebarObj_.SetDocument(nullptr, &renderer_);
-  path_.clear();
-  viewObj_.OnDocumentClosed();
+// ---------------------------------------------------------------- tabs / docs
+Frame::Tab* Frame::ActiveTab() {
+  if (activeTab_ < 0 || activeTab_ >= (int)tabs_.size()) return nullptr;
+  return tabs_[activeTab_].get();
+}
+
+const Frame::Tab* Frame::ActiveTab() const {
+  if (activeTab_ < 0 || activeTab_ >= (int)tabs_.size()) return nullptr;
+  return tabs_[activeTab_].get();
+}
+
+bool Frame::HasDoc() const {
+  const Tab* tab = ActiveTab();
+  return tab && tab->doc && tab->doc->IsOpen();
+}
+
+PdfDocument* Frame::Doc() {
+  Tab* tab = ActiveTab();
+  return tab ? tab->doc.get() : nullptr;
+}
+
+PageRenderer* Frame::Renderer() {
+  Tab* tab = ActiveTab();
+  return tab ? tab->renderer.get() : nullptr;
+}
+
+std::wstring Frame::ActivePath() const {
+  const Tab* tab = ActiveTab();
+  return tab ? tab->path : std::wstring();
+}
+
+void Frame::SaveTabViewState() {
+  if (activeTab_ < 0 || activeTab_ >= (int)tabs_.size()) return;
+  Tab* tab = tabs_[activeTab_].get();
+  if (!tab->doc || !tab->doc->IsOpen()) return;
+  tab->view = viewObj_.CaptureState();
+  tab->hasView = true;
+}
+
+void Frame::ComputeTabRects() {
+  tabRects_.clear();
+  tabWidths_.clear();
+  if (!hwnd_) return;
+  RECT rc;
+  GetClientRect(hwnd_, &rc);
+
+  HDC dc = GetDC(hwnd_);
+  for (const auto& tab : tabs_) {
+    int textW = ui::Measure(dc, FileNameOf(tab->path), ui::g.fontUI).cx;
+    tabWidths_.push_back(ClampInt(textW + ui::D(30), ui::D(110), ui::D(240)));
+  }
+  ReleaseDC(hwnd_, dc);
+
+  int gap = ui::D(2);
+  int avail = std::max<int>(ui::D(80), (int)rc.right - ui::D(16));
+  int total = 0;
+  for (int w : tabWidths_) total += w + gap;
+  if (total > avail) {
+    // Compress tabs so a reasonable number still fits without scrolling.
+    int excess = total - avail;
+    const int minW = ui::D(80);
+    for (int pass = 0; pass < 8 && excess > 0; ++pass) {
+      for (int i = 0; i < (int)tabWidths_.size() && excess > 0; ++i) {
+        int reducible = tabWidths_[i] - minW;
+        if (reducible <= 0) continue;
+        int cut = std::min(reducible, (excess + 1) / 2);
+        tabWidths_[i] -= cut;
+        excess -= cut;
+      }
+    }
+    total = 0;
+    for (int w : tabWidths_) total += w + gap;
+  }
+  tabScroll_ = ClampInt(tabScroll_, 0, std::max(0, total - avail));
+
+  int left = ui::D(8) - tabScroll_;
+  int top = ui::D(kToolbarHeightDip);
+  int h = ui::D(kTabBarHeightDip);
+  for (int w : tabWidths_) {
+    tabRects_.push_back(
+        RECT{left, top + ui::D(5), left + w, top + h - ui::D(1)});
+    left += w + gap;
+  }
+}
+
+int Frame::TabIndexAt(POINT pt) const {
+  for (size_t i = 0; i < tabRects_.size(); ++i) {
+    if (PtInRect(&tabRects_[i], pt)) return (int)i;
+  }
+  return -1;
+}
+
+void Frame::EnsureActiveTabVisible() {
+  if (activeTab_ < 0 || activeTab_ >= (int)tabRects_.size()) return;
+  RECT rc;
+  GetClientRect(hwnd_, &rc);
+  int leftLimit = ui::D(8);
+  int rightLimit = rc.right - ui::D(8);
+  RECT r = tabRects_[activeTab_];
+  if (r.left < leftLimit) {
+    tabScroll_ -= (leftLimit - r.left);
+    ComputeTabRects();
+  } else if (r.right > rightLimit) {
+    tabScroll_ += (r.right - rightLimit);
+    ComputeTabRects();
+  }
+}
+
+void Frame::InvalidateTabBar() {
+  if (!hwnd_ || tabBarRect_.bottom <= tabBarRect_.top) return;
+  InvalidateRect(hwnd_, &tabBarRect_, FALSE);
+}
+
+void Frame::UpdateTabBar() {
+  ComputeTabRects();
+  InvalidateTabBar();
+}
+
+void Frame::ActivateTab(int index) {
+  if (index < 0 || index >= (int)tabs_.size()) return;
+  if (index == activeTab_) {
+    EnsureActiveTabVisible();
+    InvalidateTabBar();
+    return;
+  }
+  SaveTabViewState();
+  activeTab_ = index;
+  Tab* tab = tabs_[index].get();
+
+  viewObj_.SetDocument(tab->doc.get(), tab->renderer.get());
+  sidebarObj_.SetDocument(tab->doc.get(), tab->renderer.get());
+
+  // Layout first: fit-width (for a brand new tab) must use the final viewport.
+  lastDocOpen_ = true;
+  Layout();
+  if (tab->hasView) {
+    viewObj_.ApplyState(tab->view);
+  } else {
+    viewObj_.OnDocumentOpened();
+    tab->hasView = true;
+    tab->view = viewObj_.CaptureState();
+  }
+  sidebarObj_.SetCurrentPage(viewObj_.CurrentPage());
+  EnsureActiveTabVisible();
+  InvalidateTabBar();
+
+  if (findVisible_) {
+    viewObj_.StartSearch(findQuery_.empty() ? L"" : findQuery_);
+  }
+  OnViewStateChanged();
+}
+
+void Frame::CloseTab(int index, bool confirm) {
+  if (index < 0 || index >= (int)tabs_.size()) return;
+  Tab* tab = tabs_[index].get();
+  if (confirm) {
+    std::wstring msg =
+        L"确定要关闭标签“" + FileNameOf(tab->path) + L"”吗？";
+    if (MessageBoxW(hwnd_, msg.c_str(), L"关闭标签",
+                    MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+      return;
+  }
+
+  bool wasActive = (index == activeTab_);
+  if (wasActive) {
+    if (findVisible_) ShowFindBar(false);
+    // Drop the active document first so any notification the view sends sees
+    // "no document" and the UI does not flash a half-open state.
+    activeTab_ = -1;
+    viewObj_.SetDocument(nullptr, nullptr);
+    viewObj_.OnDocumentClosed();
+    sidebarObj_.SetDocument(nullptr, nullptr);
+    Layout();
+  }
+  tab->renderer->Stop();
+  tab->doc->Close();
+  tabs_.erase(tabs_.begin() + index);
+
+  if (tabs_.empty()) {
+    activeTab_ = -1;
+    lastDocOpen_ = false;
+    Layout();
+    OnViewStateChanged();
+    InvalidateTabBar();
+    return;
+  }
+
+  if (wasActive) {
+    ActivateTab(std::min(index, (int)tabs_.size() - 1));
+  } else {
+    if (index < activeTab_) --activeTab_;
+    UpdateTabBar();
+    OnViewStateChanged();
+  }
 }
 
 void Frame::OpenDocument(const std::wstring& path) {
@@ -648,6 +834,18 @@ void Frame::OpenDocument(const std::wstring& path) {
     wcscpy_s(full, path.c_str());
   std::wstring fullPath = full;
 
+  // Already open? Just activate that tab instead of duplicating it.
+  for (size_t i = 0; i < tabs_.size(); ++i) {
+    if (EqualsNoCase(tabs_[i]->path, fullPath)) {
+      ActivateTab((int)i);
+      viewObj_.FocusView();
+      return;
+    }
+  }
+
+  auto tab = std::make_unique<Tab>();
+  tab->doc = std::make_unique<PdfDocument>();
+
   std::wstring password;
   if (!initialPassword_.empty()) {
     password = initialPassword_;
@@ -655,50 +853,40 @@ void Frame::OpenDocument(const std::wstring& path) {
   }
   int attempts = 0;
   for (;;) {
-    ResetDocumentState();
+    if (tab->doc->Open(fullPath, password)) break;
 
-    if (doc_.Open(fullPath, password)) break;
-
-    if (doc_.LastErrorCode() == FPDF_ERR_PASSWORD && attempts < 3) {
+    if (tab->doc->LastErrorCode() == FPDF_ERR_PASSWORD && attempts < 3) {
       ++attempts;
       std::wstring input;
-      if (!PromptPassword(hwnd_, &input)) {
-        CloseDocument();
-        return;
-      }
+      if (!PromptPassword(hwnd_, &input)) return;  // discard the new tab
       password = input;
       continue;
     }
     std::wstring msg =
-        L"无法打开文件：\n" + fullPath + L"\n\n" + doc_.LastError();
+        L"无法打开文件：\n" + fullPath + L"\n\n" + tab->doc->LastError();
     MessageBoxW(hwnd_, msg.c_str(), L"JfzPdfReader", MB_OK | MB_ICONERROR);
-    CloseDocument();
     return;
   }
 
-  path_ = fullPath;
-  renderer_.SetDocument(&doc_);
-  viewObj_.SetDocument(&doc_, &renderer_);
-  sidebarObj_.SetDocument(&doc_, &renderer_);
-  // Lay out first so fit-width uses the final viewport size (the sidebar is
-  // only visible while a document is open).
-  lastDocOpen_ = true;
-  Layout();
-  viewObj_.OnDocumentOpened();
-  AddRecentFile(path_);
-  RebuildRecentMenu();
-  ShowFindBar(false);
-  OnViewStateChanged();
+  tab->path = fullPath;
+  tab->renderer = std::make_unique<PageRenderer>();
+  tab->renderer->Start(hwnd_, WM_APP_RENDER_DONE, tab->doc.get());
+  tab->renderer->SetDocument(tab->doc.get());
+
+  tabs_.push_back(std::move(tab));
+  AddRecentFile(fullPath);
+  RefreshRecentList();
+  ActivateTab((int)tabs_.size() - 1);
   viewObj_.FocusView();
 
   if (!saveCopyFile_.empty()) {
-    bool ok = doc_.SaveCopy(saveCopyFile_);
+    bool ok = Doc() && Doc()->SaveCopy(saveCopyFile_);
     PostQuitMessage(ok ? 0 : 2);
     return;
   }
 
   if (!dumpFile_.empty()) {
-    std::wstring dump = doc_.DumpStructure(10);
+    std::wstring dump = Doc() ? Doc()->DumpStructure(10) : L"";
     FILE* fp = _wfopen(dumpFile_.c_str(), L"wb");
     if (fp) {
       std::string utf8 = WideToUtf8(dump);
@@ -709,21 +897,15 @@ void Frame::OpenDocument(const std::wstring& path) {
   }
 }
 
-void Frame::CloseDocument() {
-  if (findVisible_) ShowFindBar(false);
-  ResetDocumentState();
-  OnViewStateChanged();
-}
-
 void Frame::SaveAs() {
-  if (!doc_.IsOpen()) return;
-  std::wstring suggested = path_;
+  if (!HasDoc()) return;
+  std::wstring suggested = ActivePath();
   size_t dot = suggested.find_last_of(L'.');
   if (dot != std::wstring::npos) suggested = suggested.substr(0, dot);
   suggested += L"_副本.pdf";
   std::wstring target;
   if (!PromptSaveFile(hwnd_, suggested, &target)) return;
-  if (doc_.SaveCopy(target)) {
+  if (Doc()->SaveCopy(target)) {
     MessageBoxW(hwnd_, L"已保存副本。", L"JfzPdfReader",
                 MB_OK | MB_ICONINFORMATION);
   } else {
@@ -733,7 +915,7 @@ void Frame::SaveAs() {
 }
 
 void Frame::PrintDocument() {
-  if (!doc_.IsOpen()) return;
+  if (!HasDoc()) return;
   PRINTDLGW pd{};
   pd.lStructSize = sizeof(pd);
   pd.hwndOwner = hwnd_;
@@ -753,7 +935,7 @@ void Frame::PrintDocument() {
   if (dpiX <= 0) dpiX = 300;
   if (dpiY <= 0) dpiY = 300;
 
-  std::wstring docName = FileNameOf(path_);
+  std::wstring docName = FileNameOf(ActivePath());
   DOCINFOW di{};
   di.cbSize = sizeof(di);
   di.lpszDocName = docName.c_str();
@@ -768,10 +950,10 @@ void Frame::PrintDocument() {
 
   HCURSOR oldCursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
   int rotation = viewObj_.Rotation();
-  int pages = doc_.PageCount();
+  int pages = Doc()->PageCount();
   for (int i = 0; i < pages; ++i) {
     if (StartPage(dc) <= 0) break;
-    PdfPageSize ps = doc_.PageSize(i);
+    PdfPageSize ps = Doc()->PageSize(i);
     bool swap = (rotation % 180) != 0;
     double wpt = swap ? ps.h : ps.w;
     double hpt = swap ? ps.w : ps.h;
@@ -783,7 +965,7 @@ void Frame::PrintDocument() {
     int h = (int)std::lround(pxH * scale);
     int x = (printableW - w) / 2;
     int y = (printableH - h) / 2;
-    doc_.PrintPage(i, dc, x, y, w, h, rotation);
+    Doc()->PrintPage(i, dc, x, y, w, h, rotation);
     EndPage(dc);
   }
   EndDoc(dc);
@@ -897,7 +1079,7 @@ void Frame::CommitPageEdit() {
 void Frame::SyncControls() {
   if (syncing_) return;
   syncing_ = true;
-  bool open = doc_.IsOpen();
+  bool open = HasDoc();
   bool toolbarChanged = false;
   for (auto& b : buttons_) {
     if (b.id == ID_TOGGLE_CONTINUOUS) {
@@ -929,11 +1111,12 @@ void Frame::SyncControls() {
     // Only touch the child window state when it really changes: calling
     // ShowWindow/EnableWindow on every scroll tick makes the edit box (and the
     // area around it) blink.
-    if (IsWindowEnabled(pageEdit_) != open) EnableWindow(pageEdit_, open);
+    if ((IsWindowEnabled(pageEdit_) != FALSE) != open)
+      EnableWindow(pageEdit_, open);
     if ((IsWindowVisible(pageEdit_) != FALSE) != open)
       ShowWindow(pageEdit_, open ? SW_SHOWNA : SW_HIDE);
   }
-  if (findEdit_ && IsWindowEnabled(findEdit_) != open)
+  if (findEdit_ && (IsWindowEnabled(findEdit_) != FALSE) != open)
     EnableWindow(findEdit_, open);
   syncing_ = false;
   // Repaint just the toolbar strip, and only when something actually changed:
@@ -944,21 +1127,21 @@ void Frame::SyncControls() {
 
 void Frame::UpdateTitle() {
   std::wstring title = L"JfzPdfReader";
-  if (doc_.IsOpen()) title = FileNameOf(path_) + L" - " + title;
+  if (HasDoc()) title = FileNameOf(ActivePath()) + L" - " + title;
   if (title == lastTitle_) return;
   lastTitle_ = title;
   SetWindowTextW(hwnd_, title.c_str());
 }
 
 void Frame::UpdateStatus() {
-  int page = doc_.IsOpen() ? viewObj_.CurrentPage() : -1;
-  int zoom = doc_.IsOpen() ? (int)lround(viewObj_.Zoom() * 100.0) : -1;
+  int page = HasDoc() ? viewObj_.CurrentPage() : -1;
+  int zoom = HasDoc() ? (int)lround(viewObj_.Zoom() * 100.0) : -1;
   if (page == lastStatusPage_ && zoom == lastStatusZoom_ &&
-      path_ == lastStatusPath_)
+      ActivePath() == lastStatusPath_)
     return;
   lastStatusPage_ = page;
   lastStatusZoom_ = zoom;
-  lastStatusPath_ = path_;
+  lastStatusPath_ = ActivePath();
   InvalidateStatus();
 }
 
@@ -987,7 +1170,7 @@ void Frame::InvalidateChrome() {
 
 void Frame::OnViewStateChanged() {
   if (!layoutReady_ || syncing_) return;
-  bool open = doc_.IsOpen();
+  bool open = HasDoc();
   if (open != lastDocOpen_) {
     lastDocOpen_ = open;
     Layout();
@@ -1073,17 +1256,22 @@ LRESULT Frame::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (PromptOpenFile(hwnd_, &path)) OpenDocument(path);
       };
       viewObj_.onOpenUri = [this](const std::wstring& uri) { OpenUri(uri); };
+      viewObj_.onOpenRecent = [this](int index) {
+        if (index >= 0 && index < (int)recentFiles_.size())
+          OpenDocument(recentFiles_[index]);
+      };
       sidebarObj_.onJumpPage = [this](int page) {
         viewObj_.GoToPage(page);
         viewObj_.FocusView();
       };
       sidebarObj_.onOpenUri = [this](const std::wstring& uri) { OpenUri(uri); };
 
-      BuildMenu();
+      BuildAccelerators();
+      RefreshRecentList();
 
       sidebarWidth_ = ui::D(kSidebarWidthDip);
-      renderer_.Start(hwnd_, WM_APP_RENDER_DONE, &doc_);
-      viewObj_.SetDocument(nullptr, &renderer_);
+      viewObj_.SetDocument(nullptr, nullptr);
+      sidebarObj_.SetDocument(nullptr, nullptr);
 
       WINDOWPLACEMENT wp{};
       if (LoadWindowPlacement(&wp)) {
@@ -1182,6 +1370,13 @@ LRESULT Frame::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_LBUTTONDOWN: {
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      int tab = TabIndexAt(pt);
+      if (tab >= 0) {
+        pressedTab_ = tab;
+        SetCapture(hwnd_);
+        InvalidateTabBar();
+        return 0;
+      }
       int id = HitTestToolbar(pt);
       if (id) {
         pressedButton_ = id;
@@ -1198,8 +1393,29 @@ LRESULT Frame::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     }
+    case WM_MBUTTONDOWN: {
+      POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      int tab = TabIndexAt(pt);
+      if (tab >= 0) {
+        CloseTab(tab, true);
+        return 0;
+      }
+      return 0;
+    }
     case WM_LBUTTONUP: {
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      if (pressedTab_ >= 0) {
+        int tab = TabIndexAt(pt);
+        int pressed = pressedTab_;
+        pressedTab_ = -1;
+        ReleaseCapture();
+        InvalidateTabBar();
+        if (tab == pressed && tab >= 0) {
+          ActivateTab(tab);
+          viewObj_.FocusView();
+        }
+        return 0;
+      }
       if (pressedButton_) {
         int id = HitTestToolbar(pt);
         int pressed = pressedButton_;
@@ -1232,12 +1448,16 @@ LRESULT Frame::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSEMOVE: {
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      int tab = TabIndexAt(pt);
       int id = HitTestToolbar(pt);
       int find = HitTestFindBar(pt);
+      bool tabChanged = (tab != hoverTab_);
       bool toolbarChanged = (id != hoverButton_);
       bool findChanged = (find != hoverFindButton_);
+      hoverTab_ = tab;
       hoverButton_ = id;
       hoverFindButton_ = find;
+      if (tabChanged) InvalidateTabBar();
       if (toolbarChanged) InvalidateToolbar();
       if (findChanged) InvalidateFindBar();
       if (!trackingLeave_) {
@@ -1249,16 +1469,28 @@ LRESULT Frame::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSELEAVE:
       trackingLeave_ = false;
-      if (hoverButton_ || hoverFindButton_) {
+      if (hoverButton_ || hoverFindButton_ || hoverTab_ >= 0) {
         hoverButton_ = 0;
         hoverFindButton_ = 0;
+        hoverTab_ = -1;
         InvalidateChrome();
       }
       return 0;
-    case WM_MOUSEWHEEL:
+    case WM_MOUSEWHEEL: {
+      POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      ScreenToClient(hwnd_, &pt);
+      if (PtInRect(&tabBarRect_, pt) && tabRects_.size() > 1) {
+        int delta = GET_WHEEL_DELTA_WPARAM(wp);
+        tabScroll_ -= delta / 120 * ui::D(60);
+        tabScroll_ = std::max(0, tabScroll_);
+        ComputeTabRects();
+        InvalidateTabBar();
+        return 0;
+      }
       // Give the view a chance to handle wheel input even when the pointer is
       // over chrome.
       return SendMessageW(view_, msg, wp, lp);
+    }
     case WM_DPICHANGED: {
       int dpi = HIWORD(wp);
       ui::UpdateDpi(dpi);
@@ -1286,9 +1518,14 @@ LRESULT Frame::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_DESTROY: {
-      renderer_.Stop();
       viewObj_.SetDocument(nullptr, nullptr);
-      doc_.Close();
+      sidebarObj_.SetDocument(nullptr, nullptr);
+      for (auto& tab : tabs_) {
+        if (tab->renderer) tab->renderer->Stop();
+        if (tab->doc) tab->doc->Close();
+      }
+      tabs_.clear();
+      activeTab_ = -1;
       if (accel_) {
         DestroyAcceleratorTable(accel_);
         accel_ = nullptr;
