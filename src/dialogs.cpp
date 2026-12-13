@@ -201,13 +201,15 @@ bool PromptSaveFile(HWND owner, const std::wstring& suggested,
 }
 
 void ShowAboutDialog(HWND owner) {
+  // Read the version from the pdfium.dll that is actually loaded, so replacing
+  // the DLL is enough to update what the UI reports.
   std::wstring text =
       L"JfzPdfReader 1.0\n\n"
       L"轻量、纯净的 PDF 阅读器。\n"
-      L"PDF 解析与渲染：PDFium 160.0.8193（BSD-3-Clause）\n"
+      L"PDF 解析与渲染：" + PdfiumVersionLabel() + L"（BSD-3-Clause）\n"
       L"界面：原生 Win32 / GDI，无第三方 UI 框架\n"
       L"运行时仅依赖同目录下的 pdfium.dll\n\n"
-      L"功能：连续/单页浏览、缩放、旋转、文本选择与复制、\n"
+      L"功能：多标签页、连续/单页浏览、缩放、旋转、文本选择与复制、\n"
       L"查找、目录、缩略图、打印、加密文档查看。";
   MessageBoxW(owner, text.c_str(), L"关于 JfzPdfReader",
               MB_OK | MB_ICONINFORMATION);

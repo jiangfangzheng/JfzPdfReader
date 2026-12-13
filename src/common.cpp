@@ -1,5 +1,9 @@
 #include "common.h"
 
+#include <winver.h>
+
+#pragma comment(lib, "version.lib")
+
 #include <cstdarg>
 #include <cstdio>
 
@@ -266,5 +270,56 @@ int ClampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 double ClampDouble(double v, double lo, double hi) {
   return v < lo ? lo : (v > hi ? hi : v);
+}
+
+
+// ---------------------------------------------------------------- pdfium version
+std::wstring PdfiumVersionString() {
+  static std::wstring cached;
+  static bool resolved = false;
+  if (resolved) return cached;
+  resolved = true;
+
+  HMODULE module = GetModuleHandleW(L"pdfium.dll");
+  if (!module) return cached;
+
+  wchar_t path[MAX_PATH * 2]{};
+  if (!GetModuleFileNameW(module, path, MAX_PATH * 2)) return cached;
+
+  DWORD ignored = 0;
+  DWORD size = GetFileVersionInfoSizeW(path, &ignored);
+  if (size == 0) return cached;
+
+  std::vector<BYTE> data(size);
+  if (!GetFileVersionInfoW(path, 0, size, data.data())) return cached;
+
+  VS_FIXEDFILEINFO* info = nullptr;
+  UINT infoSize = 0;
+  if (!VerQueryValueW(data.data(), L"\\", reinterpret_cast<LPVOID*>(&info),
+                      &infoSize) ||
+      !info || infoSize < sizeof(VS_FIXEDFILEINFO) ||
+      info->dwSignature != 0xFEEF04BD) {
+    return cached;
+  }
+
+  DWORD ms = info->dwFileVersionMS;
+  DWORD ls = info->dwFileVersionLS;
+  if (ms == 0 && ls == 0) return cached;
+
+  unsigned major = HIWORD(ms);
+  unsigned minor = LOWORD(ms);
+  unsigned build = HIWORD(ls);
+  unsigned revision = LOWORD(ls);
+  if (revision != 0)
+    cached = FormatW(L"%u.%u.%u.%u", major, minor, build, revision);
+  else
+    cached = FormatW(L"%u.%u.%u", major, minor, build);
+  return cached;
+}
+
+std::wstring PdfiumVersionLabel() {
+  std::wstring version = PdfiumVersionString();
+  if (version.empty()) return L"PDFium";
+  return L"PDFium " + version;
 }
 

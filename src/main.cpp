@@ -15,21 +15,6 @@
 
 namespace {
 
-FILE* g_log = nullptr;
-
-void LogLine(const char* text) {
-  if (!g_log) {
-    wchar_t path[MAX_PATH]{};
-    GetTempPathW(MAX_PATH, path);
-    std::wstring file = std::wstring(path) + L"jfz_exit.log";
-    g_log = _wfopen(file.c_str(), L"a");
-  }
-  if (g_log) {
-    fprintf(g_log, "%s\n", text);
-    fflush(g_log);
-  }
-}
-
 void EnableHighDpi() {
   HMODULE user32 = GetModuleHandleW(L"user32.dll");
   if (user32) {
@@ -112,15 +97,10 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine
       ui::Shutdown();
       return 1;
     }
-    LogLine("before Run");
     result = frame.Run();
-    LogLine("after Run");
   }
 
-  LogLine("after frame dtor");
   ui::Shutdown();
-  LogLine("after ui shutdown");
   FPDF_DestroyLibrary();
-  LogLine("after pdfium destroy");
   return result;
 }

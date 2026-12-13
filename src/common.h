@@ -68,3 +68,8 @@ std::wstring FormatW(const wchar_t* fmt, ...);
 int ClampInt(int v, int lo, int hi);
 double ClampDouble(double v, double lo, double hi);
 
+// Version of the loaded pdfium.dll, e.g. L"161.0.8206" (empty if unknown).
+std::wstring PdfiumVersionString();
+// "PDFium" or "PDFium <version>" for display in the UI / about box.
+std::wstring PdfiumVersionLabel();
+

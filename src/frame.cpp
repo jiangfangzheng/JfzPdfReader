@@ -485,6 +485,7 @@ void Frame::PaintStatusBar(HDC dc) {
              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
   }
 
+  const std::wstring pdfiumLabel = PdfiumVersionLabel();
   std::wstring right;
   if (open) {
     WIN32_FILE_ATTRIBUTE_DATA fad{};
@@ -493,9 +494,9 @@ void Frame::PaintStatusBar(HDC dc) {
                              &fad)) {
       bytes = ((uint64_t)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
     }
-    right = FormatFileSize(bytes) + L"   ·   PDFium";
+    right = FormatFileSize(bytes) + L"   ·   " + pdfiumLabel;
   } else {
-    right = L"PDFium 160.0.8193";
+    right = pdfiumLabel;
   }
   RECT rightRc{rc.right / 2, statusRect_.top, rc.right - ui::D(16),
                statusRect_.bottom};
